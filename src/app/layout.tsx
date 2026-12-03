@@ -15,16 +15,30 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "openstatus-lite",
-  description: "Open-source status pages",
+  description: "Open-source status pages for your services",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
+      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+        <nav className="border-b border-slate-200 bg-white">
+          <div className="mx-auto flex max-w-3xl items-center justify-between px-6 py-4">
+            <a href="/" className="font-semibold tracking-tight">
+              openstatus<span className="text-slate-400">-lite</span>
+            </a>
+            <div className="flex gap-4 text-sm text-slate-600">
+              <a href="/dashboard" className="hover:text-slate-900">
+                Dashboard
+              </a>
+              <a href="/login" className="hover:text-slate-900">
+                Sign in
+              </a>
+            </div>
+          </div>
+        </nav>
+        {children}
+      </body>
     </html>
   );
 }
