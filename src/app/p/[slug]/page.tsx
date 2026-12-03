@@ -1,4 +1,6 @@
+
 import { notFound } from "next/navigation";
+import { unstable_noStore as noStore } from "next/cache";
 import { supabaseServer } from "@/lib/supabase/server";
 
 
@@ -7,6 +9,7 @@ export default async function PublicPage({
 }: {
   params: Promise<{ slug: string }>;
 }) {
+  noStore();
   const { slug } = await params;
   const sb = supabaseServer();
 
