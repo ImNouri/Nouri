@@ -5,20 +5,22 @@ import { supabaseBrowser } from "@/lib/supabase/client";
 
 type Page = { id: string; slug: string; title: string };
 type Service = { id: string; page_id: string; name: string; url: string };
+type Check = { service_id: string; ok: boolean; checked_at: string };
 
 export default function Dashboard() {
   const [email, setEmail] = useState<string | null>(null);
   const [pages, setPages] = useState<Page[]>([]);
   const [services, setServices] = useState<Service[]>([]);
+  const [latest, setLatest] = useState<Record<string, Check>>({});
   const [title, setTitle] = useState("");
   const [svcName, setSvcName] = useState("");
   const [svcUrl, setSvcUrl] = useState("");
-  const [targetPage, setTargetPage] = useState<string>("");
+  const [targetPage, setTargetPage] = useState("");
 
   async function load() {
     const sb = supabaseBrowser();
-    const { data: userData } = await sb.auth.getUser();
-    setEmail(userData.user?.email ?? null);
+    const { data: u } = await sb.auth.getUser();
+    setEmail(u.user?.email ?? null);
 
     const { data: p } = await sb
       .from("pages")
@@ -31,6 +33,17 @@ export default function Dashboard() {
       .select("id, page_id, name, url")
       .order("created_at", { ascending: false });
     setServices(s ?? []);
+
+    const { data: c } = await sb
+      .from("checks")
+      .select("service_id, ok, checked_at")
+      .order("checked_at", { ascending: false })
+      .limit(200);
+    const map: Record<string, Check> = {};
+    for (const row of c ?? []) {
+      if (!map[row.service_id]) map[row.service_id] = row as Check;
+    }
+    setLatest(map);
   }
 
   useEffect(() => {
@@ -41,14 +54,11 @@ export default function Dashboard() {
 
   async function createPage() {
     const sb = supabaseBrowser();
-    const { data: userData } = await sb.auth.getUser();
-    const user = userData.user;
-    if (!user) return alert("Sign in first");
-
+    const { data: u } = await sb.auth.getUser();
+    if (!u.user) return alert("Sign in first");
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     if (!slug) return;
-
-    const { error } = await sb.from("pages").insert({ slug, title, owner_id: user.id });
+    const { error } = await sb.from("pages").insert({ slug, title, owner_id: u.user.id });
     if (error) return alert(error.message);
     setTitle("");
     await load();
@@ -58,13 +68,29 @@ export default function Dashboard() {
     const pageId = targetPage || pages[0]?.id;
     if (!pageId) return alert("Create a page first");
     if (!svcUrl.startsWith("http")) return alert("URL must start with http");
-
     const { error } = await supabaseBrowser()
       .from("services")
       .insert({ page_id: pageId, name: svcName || svcUrl, url: svcUrl });
     if (error) return alert(error.message);
     setSvcName("");
     setSvcUrl("");
+    await load();
+  }
+
+  async function checkNow(service: Service) {
+    const res = await fetch("/api/check", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: service.url }),
+    });
+    const data = await res.json();
+    const { error } = await supabaseBrowser().from("checks").insert({
+      service_id: service.id,
+      ok: data.ok,
+      status_code: data.status,
+      latency_ms: data.latencyMs,
+    });
+    if (error) return alert(error.message);
     await load();
   }
 
@@ -125,12 +151,34 @@ export default function Dashboard() {
             Add
           </button>
         </div>
-        <ul className="space-y-1">
-          {services.map((s) => (
-            <li key={s.id} className="text-sm">
-              {s.name} <span className="text-gray-500">{s.url}</span>
-            </li>
-          ))}
+
+        <ul className="space-y-2">
+          {services.map((s) => {
+            const last = latest[s.id];
+            return (
+              <li key={s.id} className="border rounded p-3 text-sm flex items-center justify-between">
+                <span>
+                  {s.name}{" "}
+                  <span className="text-gray-500">{s.url}</span>
+                </span>
+                <span className="flex items-center gap-3">
+                  {last ? (
+                    <span className={last.ok ? "text-green-600" : "text-red-600"}>
+                      {last.ok ? "Up" : "Down"}
+                    </span>
+                  ) : (
+                    <span className="text-gray-400">—</span>
+                  )}
+                  <button
+                    className="border rounded px-2 py-1"
+                    onClick={() => checkNow(s)}
+                  >
+                    Check now
+                  </button>
+                </span>
+              </li>
+            );
+          })}
         </ul>
       </section>
     </main>
