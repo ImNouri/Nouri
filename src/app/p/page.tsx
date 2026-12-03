@@ -1,16 +1,18 @@
+export const instant = false;
+
+
 
 import { notFound } from "next/navigation";
-import { unstable_noStore as noStore } from "next/cache";
 import { supabaseServer } from "@/lib/supabase/server";
 
-
 export default async function PublicPage({
-  params,
+  searchParams,
 }: {
-  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ slug?: string }>;
 }) {
-  noStore();
-  const { slug } = await params;
+  const { slug } = await searchParams;
+  if (!slug) notFound();
+
   const sb = supabaseServer();
 
   const { data: page } = await sb
@@ -32,10 +34,7 @@ export default async function PublicPage({
     const { data: checks } = await sb
       .from("checks")
       .select("service_id, ok, checked_at")
-      .in(
-        "service_id",
-        services.map((s) => s.id),
-      )
+      .in("service_id", services.map((s) => s.id))
       .order("checked_at", { ascending: false })
       .limit(500);
 
@@ -79,7 +78,7 @@ export default async function PublicPage({
       </ul>
 
       <footer className="text-xs text-gray-500">
-        Updated every 30 seconds. Powered by openstatus-lite.
+        Powered by openstatus-lite.
       </footer>
     </main>
   );
