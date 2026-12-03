@@ -21,7 +21,9 @@ export default function Dashboard() {
     setPages(data ?? []);
   }
 
-  useEffect(() => {
+    useEffect(() => {
+    // Initial data fetch on mount is a legitimate external sync.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
   }, []);
 
