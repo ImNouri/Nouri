@@ -22,23 +22,32 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
-      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased">
-        <nav className="border-b border-slate-200 bg-white">
+      <body className="min-h-screen">
+        <header className="sticky top-0 z-10 border-b border-line/70 bg-base/80 backdrop-blur">
           <div className="mx-auto flex max-w-3xl items-center justify-between px-6 py-4">
-            <Link href="/" className="font-semibold tracking-tight">
-              openstatus<span className="text-slate-400">-lite</span>
+            <Link href="/" className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-accent shadow-[0_0_12px] shadow-accent/60" />
+              <span className="font-semibold tracking-tight">
+                openstatus<span className="text-muted">-lite</span>
+              </span>
             </Link>
-            <div className="flex gap-4 text-sm text-slate-600">
-              <Link href="/dashboard" className="hover:text-slate-900">
+            <nav className="flex items-center gap-5 text-sm text-muted">
+              <Link href="/dashboard" className="transition hover:text-ink">
                 Dashboard
               </Link>
-              <Link href="/login" className="hover:text-slate-900">
+              <Link
+                href="/login"
+                className="rounded-lg border border-line px-3 py-1.5 transition hover:border-muted hover:text-ink"
+              >
                 Sign in
               </Link>
-            </div>
+            </nav>
           </div>
-        </nav>
+        </header>
         {children}
+        <footer className="mx-auto max-w-3xl px-6 py-10 text-xs text-muted">
+          openstatus-lite · AGPL-3.0
+        </footer>
       </body>
     </html>
   );

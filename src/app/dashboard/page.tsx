@@ -1,49 +1,79 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabase/client";
 
 type Page = { id: string; slug: string; title: string };
 type Service = { id: string; page_id: string; name: string; url: string };
-type Check = { service_id: string; ok: boolean; checked_at: string };
+type Check = { service_id: string; ok: boolean };
 
 export default function Dashboard() {
   const [email, setEmail] = useState<string | null>(null);
   const [pages, setPages] = useState<Page[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [latest, setLatest] = useState<Record<string, Check>>({});
-  const [title, setTitle] = useState("");
-  const [svcName, setSvcName] = useState("");
-  const [svcUrl, setSvcUrl] = useState("");
-  const [targetPage, setTargetPage] = useState("");
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [ready, setReady] = useState(false);
 
-  async function load() {
+  // Returns the user's pages, creating a default one if none exist.
+  async function ensurePages() {
     const sb = supabaseBrowser();
     const { data: u } = await sb.auth.getUser();
     setEmail(u.user?.email ?? null);
 
-    const { data: p } = await sb
+    if (!u.user) {
+      setReady(true);
+      return [];
+    }
+
+    const { data: existing } = await sb
       .from("pages")
       .select("id, slug, title")
-      .order("created_at", { ascending: false });
-    setPages(p ?? []);
+      .order("created_at", { ascending: true });
+
+    if (existing && existing.length > 0) return existing;
+
+    const slug =
+      (u.user.email ?? "me").split("@")[0].replace(/[^a-z0-9]+/gi, "-").toLowerCase() ||
+      "me";
+
+    const { data: created, error } = await sb
+      .from("pages")
+      .insert({ slug, title: "My services", owner_id: u.user.id })
+      .select("id, slug, title")
+      .single();
+
+    if (error) {
+      alert(error.message);
+      return [];
+    }
+    return created ? [created] : [];
+  }
+
+  async function load() {
+    const sb = supabaseBrowser();
+    const p = await ensurePages();
+    setPages(p);
 
     const { data: s } = await sb
       .from("services")
       .select("id, page_id, name, url")
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: true });
     setServices(s ?? []);
 
     const { data: c } = await sb
       .from("checks")
       .select("service_id, ok, checked_at")
       .order("checked_at", { ascending: false })
-      .limit(200);
+      .limit(500);
     const map: Record<string, Check> = {};
     for (const row of c ?? []) {
       if (!map[row.service_id]) map[row.service_id] = row as Check;
     }
     setLatest(map);
+    setReady(true);
   }
 
   useEffect(() => {
@@ -52,28 +82,16 @@ export default function Dashboard() {
     load();
   }, []);
 
-  async function createPage() {
-    const sb = supabaseBrowser();
-    const { data: u } = await sb.auth.getUser();
-    if (!u.user) return alert("Sign in first");
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-    if (!slug) return;
-    const { error } = await sb.from("pages").insert({ slug, title, owner_id: u.user.id });
-    if (error) return alert(error.message);
-    setTitle("");
-    await load();
-  }
-
-  async function createService() {
-    const pageId = targetPage || pages[0]?.id;
-    if (!pageId) return alert("Create a page first");
-    if (!svcUrl.startsWith("http")) return alert("URL must start with http");
+  async function addService() {
+    const pageId = pages[0]?.id;
+    if (!pageId) return alert("No page available");
+    if (!url.startsWith("http")) return alert("URL must start with http");
     const { error } = await supabaseBrowser()
       .from("services")
-      .insert({ page_id: pageId, name: svcName || svcUrl, url: svcUrl });
+      .insert({ page_id: pageId, name: name || url, url });
     if (error) return alert(error.message);
-    setSvcName("");
-    setSvcUrl("");
+    setName("");
+    setUrl("");
     await load();
   }
 
@@ -94,93 +112,202 @@ export default function Dashboard() {
     await load();
   }
 
+  async function signOut() {
+    await supabaseBrowser().auth.signOut();
+    location.href = "/login";
+  }
+
+  const primary = pages[0];
+  const upCount = services.filter((s) => latest[s.id]?.ok).length;
+  const allUp = services.length > 0 && upCount === services.length;
+
   return (
-    <main className="max-w-2xl mx-auto p-8 space-y-8">
-      <h1 className="text-xl font-semibold">Dashboard</h1>
-      <p className="text-sm text-gray-600">{email ?? "Not signed in"}</p>
+    <div className="mx-auto flex max-w-5xl gap-6 px-6 py-8">
+      <aside className="hidden w-56 shrink-0 lg:block">
+        <div className="sticky top-24 space-y-6">
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-muted">
+              Account
+            </p>
+            <p className="mt-2 truncate text-sm">{email ?? "Not signed in"}</p>
+            <button
+              onClick={signOut}
+              className="mt-3 w-full rounded-lg border border-line px-3 py-1.5 text-xs transition hover:border-muted"
+            >
+              Sign out
+            </button>
+          </div>
 
-      <section className="space-y-2">
-        <h2 className="font-medium">Pages</h2>
-        <div className="flex gap-2">
-          <input
-            className="flex-1 border rounded px-3 py-2"
-            placeholder="Page title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <button className="border rounded px-4 py-2" onClick={createPage}>
-            Create
-          </button>
+          <nav className="space-y-1 text-sm">
+            <p className="px-2 text-xs font-medium uppercase tracking-wider text-muted">
+              Overview
+            </p>
+            <Link
+              href="/dashboard"
+              className="block rounded-lg px-2 py-1.5 text-ink transition hover:bg-surface-2"
+            >
+              Services
+            </Link>
+            <Link
+              href="/"
+              className="block rounded-lg px-2 py-1.5 text-muted transition hover:bg-surface-2 hover:text-ink"
+            >
+              Checker
+            </Link>
+          </nav>
+
+          {primary && (
+            <div className="rounded-2xl border border-line bg-surface p-4">
+              <p className="text-xs font-medium uppercase tracking-wider text-muted">
+                Public link
+              </p>
+              <a
+                href={`/p?slug=${primary.slug}`}
+                className="mt-2 block break-all font-mono text-xs text-accent hover:underline"
+              >
+                /p?slug={primary.slug}
+              </a>
+            </div>
+          )}
+
+          <div className="rounded-2xl border border-line bg-surface p-4">
+            <p className="text-xs font-medium uppercase tracking-wider text-muted">
+              Health
+            </p>
+            <p className="mt-2 font-mono text-2xl tabular-nums">
+              {upCount}
+              <span className="text-sm text-muted">/{services.length} up</span>
+            </p>
+          </div>
         </div>
-        <ul className="space-y-1">
-          {pages.map((p) => (
-            <li key={p.id} className="text-sm">
-              {p.title} <span className="text-gray-500">/{p.slug}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      </aside>
 
-      <section className="space-y-2">
-        <h2 className="font-medium">Services</h2>
-        <div className="flex gap-2">
-          <select
-            className="border rounded px-2 py-2"
-            value={targetPage}
-            onChange={(e) => setTargetPage(e.target.value)}
+      <main className="min-w-0 flex-1 space-y-6">
+        <header className="flex items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-semibold tracking-tight">Services</h1>
+            <p className="mt-1 text-sm text-muted">
+              {ready && services.length > 0 ? (
+                <span
+                  className={
+                    allUp ? "text-accent" : "text-rose-400"
+                  }
+                >
+                  {allUp ? "All systems operational" : `${services.length - upCount} down`}
+                </span>
+              ) : (
+                "Add a URL and start monitoring."
+              )}
+            </p>
+          </div>
+          <button
+            onClick={signOut}
+            className="rounded-xl border border-line px-3 py-2 text-xs transition hover:border-muted lg:hidden"
           >
-            {pages.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
+            Sign out
+          </button>
+        </header>
+
+        <div className="flex flex-wrap gap-2 rounded-2xl border border-line bg-surface p-4">
           <input
-            className="border rounded px-3 py-2 w-40"
+            className="w-32 rounded-xl border border-line bg-base px-3 py-2.5 text-sm outline-none placeholder:text-muted/70 focus:border-muted"
             placeholder="Name"
-            value={svcName}
-            onChange={(e) => setSvcName(e.target.value)}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
           <input
-            className="flex-1 border rounded px-3 py-2"
+            className="min-w-44 flex-1 rounded-xl border border-line bg-base px-3 py-2.5 font-mono text-sm outline-none placeholder:text-muted/70 focus:border-muted"
             placeholder="https://example.com"
-            value={svcUrl}
-            onChange={(e) => setSvcUrl(e.target.value)}
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
           />
-          <button className="border rounded px-4 py-2" onClick={createService}>
-            Add
+          <button
+            className="rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-base transition hover:brightness-110"
+            onClick={addService}
+          >
+            Add service
           </button>
         </div>
 
-        <ul className="space-y-2">
-          {services.map((s) => {
-            const last = latest[s.id];
-            return (
-              <li key={s.id} className="border rounded p-3 text-sm flex items-center justify-between">
-                <span>
-                  {s.name}{" "}
-                  <span className="text-gray-500">{s.url}</span>
-                </span>
-                <span className="flex items-center gap-3">
-                  {last ? (
-                    <span className={last.ok ? "text-green-600" : "text-red-600"}>
-                      {last.ok ? "Up" : "Down"}
+        <section className="rounded-2xl border border-line bg-surface p-6">
+          <ul className="space-y-2">
+            {services.map((s) => {
+              const last = latest[s.id];
+              return (
+                <li
+                  key={s.id}
+                  className="flex items-center justify-between gap-4 rounded-xl border border-line/70 bg-surface-2 px-4 py-3"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">
+                      {s.name}
                     </span>
-                  ) : (
-                    <span className="text-gray-400">—</span>
-                  )}
-                  <button
-                    className="border rounded px-2 py-1"
-                    onClick={() => checkNow(s)}
-                  >
-                    Check now
-                  </button>
-                </span>
+                    <span className="block truncate font-mono text-xs text-muted">
+                      {s.url}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-3">
+                    {last ? (
+                      <span
+                        className={`inline-flex items-center gap-1.5 font-mono text-xs ${
+                          last.ok ? "text-accent" : "text-rose-400"
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            last.ok
+                              ? "bg-accent shadow-[0_0_8px] shadow-accent/70"
+                              : "bg-rose-400 shadow-[0_0_8px] shadow-rose-400/70"
+                          }`}
+                        />
+                        {last.ok ? "UP" : "DOWN"}
+                      </span>
+                    ) : (
+                      <span className="font-mono text-xs text-muted">—</span>
+                    )}
+                    <button
+                      className="rounded-lg border border-line px-3 py-1.5 text-xs transition hover:border-muted hover:text-ink"
+                      onClick={() => checkNow(s)}
+                    >
+                      Check
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+            {services.length === 0 && (
+              <li className="py-6 text-center text-sm text-muted">
+                No services yet. Add one above.
               </li>
-            );
-          })}
-        </ul>
-      </section>
-    </main>
+            )}
+          </ul>
+        </section>
+
+        {pages.length > 1 && (
+          <section className="rounded-2xl border border-line bg-surface p-6">
+            <h2 className="text-sm font-medium">Pages</h2>
+            <p className="mt-1 text-sm text-muted">
+              Separate public links, each with its own services.
+            </p>
+            <ul className="mt-4 divide-y divide-line/60">
+              {pages.map((p) => (
+                <li
+                  key={p.id}
+                  className="flex items-center justify-between py-3 text-sm"
+                >
+                  <span>{p.title}</span>
+                  <a
+                    href={`/p?slug=${p.slug}`}
+                    className="font-mono text-xs text-muted hover:text-accent"
+                  >
+                    /p?slug={p.slug}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </main>
+    </div>
   );
 }
