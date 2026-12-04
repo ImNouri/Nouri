@@ -33,13 +33,17 @@ export default function Dashboard() {
     const { data: existing } = await sb
       .from("pages")
       .select("id, slug, title")
+      .eq("owner_id", u.user.id)
       .order("created_at", { ascending: true });
 
     if (existing && existing.length > 0) return existing;
 
-    const slug =
-      (u.user.email ?? "me").split("@")[0].replace(/[^a-z0-9]+/gi, "-").toLowerCase() ||
-      "me";
+    const base =
+      (u.user.email ?? "me")
+        .split("@")[0]
+        .replace(/[^a-z0-9]+/gi, "-")
+        .toLowerCase() || "me";
+    const slug = `${base}-${u.user.id.slice(0, 6)}`;
 
     const { data: created, error } = await sb
       .from("pages")
@@ -48,7 +52,7 @@ export default function Dashboard() {
       .single();
 
     if (error) {
-      alert(error.message);
+      alert(`Could not create page: ${error.message}`);
       return [];
     }
     return created ? [created] : [];
@@ -111,6 +115,16 @@ export default function Dashboard() {
       status_code: data.status,
       latency_ms: data.latencyMs,
     });
+    if (error) return alert(error.message);
+    await load();
+  }
+
+  async function deleteService(id: string) {
+    if (!window.confirm("Delete this service and its check history?")) return;
+    const { error } = await supabaseBrowser()
+      .from("services")
+      .delete()
+      .eq("id", id);
     if (error) return alert(error.message);
     await load();
   }
@@ -273,6 +287,12 @@ export default function Dashboard() {
                       onClick={() => checkNow(s)}
                     >
                       Check
+                    </button>
+                    <button
+                      className="rounded-lg border border-rose-500/30 px-3 py-1.5 text-xs text-rose-400 transition hover:border-rose-500/60"
+                      onClick={() => deleteService(s.id)}
+                    >
+                      Delete
                     </button>
                   </span>
                 </li>
