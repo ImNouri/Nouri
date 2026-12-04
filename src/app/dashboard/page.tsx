@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/client";
 
 type Page = { id: string; slug: string; title: string };
@@ -9,6 +10,7 @@ type Service = { id: string; page_id: string; name: string; url: string };
 type Check = { service_id: string; ok: boolean };
 
 export default function Dashboard() {
+  const router = useRouter();
   const [email, setEmail] = useState<string | null>(null);
   const [pages, setPages] = useState<Page[]>([]);
   const [services, setServices] = useState<Service[]>([]);
@@ -80,6 +82,7 @@ export default function Dashboard() {
     // Initial fetch on mount is intentional.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function addService() {
@@ -114,7 +117,7 @@ export default function Dashboard() {
 
   async function signOut() {
     await supabaseBrowser().auth.signOut();
-    location.href = "/login";
+    router.push("/login");
   }
 
   const primary = pages[0];

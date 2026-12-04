@@ -95,7 +95,7 @@ export default function LoginPage() {
       </div>
 
       <p className="mt-6 text-center text-xs text-muted">
-        Signing in doesn't cost anything. There's nothing to buy.
+Sign in or create an account. Nothing to pay.
       </p>
     </main>
   );
