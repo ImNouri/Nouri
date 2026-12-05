@@ -2,141 +2,98 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase/client";
 
 type Page = { id: string; slug: string; title: string };
-type Service = { id: string; page_id: string; name: string; url: string };
+type Service = { id: string; page_id: string };
 type Check = { service_id: string; ok: boolean };
 
 export default function Dashboard() {
-  const router = useRouter();
   const [email, setEmail] = useState<string | null>(null);
   const [pages, setPages] = useState<Page[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [latest, setLatest] = useState<Record<string, Check>>({});
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
-  const [ready, setReady] = useState(false);
+  const [title, setTitle] = useState("");
+  const [creating, setCreating] = useState(false);
 
-  // Returns the user's pages, creating a default one if none exist.
-  async function ensurePages() {
+  async function load() {
     const sb = supabaseBrowser();
     const { data: u } = await sb.auth.getUser();
     setEmail(u.user?.email ?? null);
 
-    if (!u.user) {
-      setReady(true);
-      return [];
-    }
-
-    const { data: existing } = await sb
+    const { data: p } = await sb
       .from("pages")
       .select("id, slug, title")
-      .eq("owner_id", u.user.id)
+      .eq("owner_id", u.user?.id ?? "")
       .order("created_at", { ascending: true });
+    setPages(p ?? []);
 
-    if (existing && existing.length > 0) return existing;
+    const ids = (p ?? []).map((x) => x.id);
+    if (ids.length > 0) {
+      const { data: s } = await sb
+        .from("services")
+        .select("id, page_id")
+        .in("page_id", ids);
+      setServices(s ?? []);
 
-    const base =
-      (u.user.email ?? "me")
-        .split("@")[0]
-        .replace(/[^a-z0-9]+/gi, "-")
-        .toLowerCase() || "me";
-    const slug = `${base}-${u.user.id.slice(0, 6)}`;
-
-    const { data: created, error } = await sb
-      .from("pages")
-      .insert({ slug, title: "My services", owner_id: u.user.id })
-      .select("id, slug, title")
-      .single();
-
-    if (error) {
-      alert(`Could not create page: ${error.message}`);
-      return [];
+      const { data: c } = await sb
+        .from("checks")
+        .select("service_id, ok, checked_at")
+        .in("service_id", (s ?? []).map((x) => x.id))
+        .order("checked_at", { ascending: false })
+        .limit(500);
+      const map: Record<string, Check> = {};
+      for (const row of c ?? []) {
+        if (!map[row.service_id]) map[row.service_id] = row as Check;
+      }
+      setLatest(map);
+    } else {
+      setServices([]);
+      setLatest({});
     }
-    return created ? [created] : [];
-  }
-
-  async function load() {
-    const sb = supabaseBrowser();
-    const p = await ensurePages();
-    setPages(p);
-
-    const { data: s } = await sb
-      .from("services")
-      .select("id, page_id, name, url")
-      .order("created_at", { ascending: true });
-    setServices(s ?? []);
-
-    const { data: c } = await sb
-      .from("checks")
-      .select("service_id, ok, checked_at")
-      .order("checked_at", { ascending: false })
-      .limit(500);
-    const map: Record<string, Check> = {};
-    for (const row of c ?? []) {
-      if (!map[row.service_id]) map[row.service_id] = row as Check;
-    }
-    setLatest(map);
-    setReady(true);
   }
 
   useEffect(() => {
     // Initial fetch on mount is intentional.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function addService() {
-    const pageId = pages[0]?.id;
-    if (!pageId) return alert("No page available");
-    if (!url.startsWith("http")) return alert("URL must start with http");
-    const { error } = await supabaseBrowser()
-      .from("services")
-      .insert({ page_id: pageId, name: name || url, url });
-    if (error) return alert(error.message);
-    setName("");
-    setUrl("");
-    await load();
-  }
+  async function createPage() {
+    if (!title.trim()) return;
+    setCreating(true);
+    const sb = supabaseBrowser();
+    const { data: u } = await sb.auth.getUser();
+    if (!u.user) {
+      setCreating(false);
+      return alert("Sign in first");
+    }
 
-  async function checkNow(service: Service) {
-    const res = await fetch("/api/check", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ url: service.url }),
-    });
-    const data = await res.json();
-    const { error } = await supabaseBrowser().from("checks").insert({
-      service_id: service.id,
-      ok: data.ok,
-      status_code: data.status,
-      latency_ms: data.latencyMs,
-    });
-    if (error) return alert(error.message);
-    await load();
-  }
+    const base = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "page";
+    const slug = `${base}-${Math.random().toString(36).slice(2, 7)}`;
 
-  async function deleteService(id: string) {
-    if (!window.confirm("Delete this service and its check history?")) return;
-    const { error } = await supabaseBrowser()
-      .from("services")
-      .delete()
-      .eq("id", id);
+    const { error } = await sb
+      .from("pages")
+      .insert({ slug, title: title.trim(), owner_id: u.user.id });
+
+    setCreating(false);
     if (error) return alert(error.message);
+    setTitle("");
     await load();
   }
 
   async function signOut() {
     await supabaseBrowser().auth.signOut();
-    router.push("/login");
+    location.href = "/login";
   }
 
-  const primary = pages[0];
-  const upCount = services.filter((s) => latest[s.id]?.ok).length;
-  const allUp = services.length > 0 && upCount === services.length;
+  function stats(pageId: string) {
+    const ids = services.filter((s) => s.page_id === pageId).map((s) => s.id);
+    return { total: ids.length, up: ids.filter((id) => latest[id]?.ok).length };
+  }
 
   return (
     <div className="mx-auto flex max-w-5xl gap-6 px-6 py-8">
@@ -163,7 +120,7 @@ export default function Dashboard() {
               href="/dashboard"
               className="block rounded-lg px-2 py-1.5 text-ink transition hover:bg-surface-2"
             >
-              Services
+              Pages
             </Link>
             <Link
               href="/"
@@ -172,49 +129,15 @@ export default function Dashboard() {
               Checker
             </Link>
           </nav>
-
-          {primary && (
-            <div className="rounded-2xl border border-line bg-surface p-4">
-              <p className="text-xs font-medium uppercase tracking-wider text-muted">
-                Public link
-              </p>
-              <a
-                href={`/p?slug=${primary.slug}`}
-                className="mt-2 block break-all font-mono text-xs text-accent hover:underline"
-              >
-                /p?slug={primary.slug}
-              </a>
-            </div>
-          )}
-
-          <div className="rounded-2xl border border-line bg-surface p-4">
-            <p className="text-xs font-medium uppercase tracking-wider text-muted">
-              Health
-            </p>
-            <p className="mt-2 font-mono text-2xl tabular-nums">
-              {upCount}
-              <span className="text-sm text-muted">/{services.length} up</span>
-            </p>
-          </div>
         </div>
       </aside>
 
       <main className="min-w-0 flex-1 space-y-6">
         <header className="flex items-end justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-semibold tracking-tight">Services</h1>
+            <h1 className="text-3xl font-semibold tracking-tight">Pages</h1>
             <p className="mt-1 text-sm text-muted">
-              {ready && services.length > 0 ? (
-                <span
-                  className={
-                    allUp ? "text-accent" : "text-rose-400"
-                  }
-                >
-                  {allUp ? "All systems operational" : `${services.length - upCount} down`}
-                </span>
-              ) : (
-                "Add a URL and start monitoring."
-              )}
+              A page is a public status link. Name it after what it covers.
             </p>
           </div>
           <button
@@ -225,110 +148,83 @@ export default function Dashboard() {
           </button>
         </header>
 
-        <div className="flex flex-wrap gap-2 rounded-2xl border border-line bg-surface p-4">
-          <input
-            className="w-32 rounded-xl border border-line bg-base px-3 py-2.5 text-sm outline-none placeholder:text-muted/70 focus:border-muted"
-            placeholder="Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <input
-            className="min-w-44 flex-1 rounded-xl border border-line bg-base px-3 py-2.5 font-mono text-sm outline-none placeholder:text-muted/70 focus:border-muted"
-            placeholder="https://example.com"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-          <button
-            className="rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-base transition hover:brightness-110"
-            onClick={addService}
-          >
-            Add service
-          </button>
+        <div className="rounded-2xl border border-line bg-surface p-4">
+          <label className="mb-2 block text-xs font-medium text-muted">
+            New page name — this becomes the public title
+          </label>
+          <div className="flex gap-2">
+            <input
+              className="flex-1 rounded-xl border border-line bg-base px-4 py-2.5 text-sm outline-none placeholder:text-muted/70 focus:border-muted"
+              placeholder="Acme Status"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && createPage()}
+            />
+            <button
+              className="rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-base transition hover:brightness-110 disabled:opacity-40"
+              onClick={createPage}
+              disabled={creating || !title.trim()}
+            >
+              Create page
+            </button>
+          </div>
         </div>
 
-        <section className="rounded-2xl border border-line bg-surface p-6">
-          <ul className="space-y-2">
-            {services.map((s) => {
-              const last = latest[s.id];
-              return (
-                <li
-                  key={s.id}
-                  className="flex items-center justify-between gap-4 rounded-xl border border-line/70 bg-surface-2 px-4 py-3"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium">
-                      {s.name}
-                    </span>
-                    <span className="block truncate font-mono text-xs text-muted">
-                      {s.url}
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-3">
-                    {last ? (
-                      <span
-                        className={`inline-flex items-center gap-1.5 font-mono text-xs ${
-                          last.ok ? "text-accent" : "text-rose-400"
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            last.ok
-                              ? "bg-accent shadow-[0_0_8px] shadow-accent/70"
-                              : "bg-rose-400 shadow-[0_0_8px] shadow-rose-400/70"
-                          }`}
-                        />
-                        {last.ok ? "UP" : "DOWN"}
-                      </span>
-                    ) : (
-                      <span className="font-mono text-xs text-muted">—</span>
-                    )}
-                    <button
-                      className="rounded-lg border border-line px-3 py-1.5 text-xs transition hover:border-muted hover:text-ink"
-                      onClick={() => checkNow(s)}
-                    >
-                      Check
-                    </button>
-                    <button
-                      className="rounded-lg border border-rose-500/30 px-3 py-1.5 text-xs text-rose-400 transition hover:border-rose-500/60"
-                      onClick={() => deleteService(s.id)}
-                    >
-                      Delete
-                    </button>
-                  </span>
-                </li>
-              );
-            })}
-            {services.length === 0 && (
-              <li className="py-6 text-center text-sm text-muted">
-                No services yet. Add one above.
-              </li>
-            )}
-          </ul>
-        </section>
-
-        {pages.length > 1 && (
-          <section className="rounded-2xl border border-line bg-surface p-6">
-            <h2 className="text-sm font-medium">Pages</h2>
-            <p className="mt-1 text-sm text-muted">
-              Separate public links, each with its own services.
-            </p>
-            <ul className="mt-4 divide-y divide-line/60">
-              {pages.map((p) => (
-                <li
-                  key={p.id}
-                  className="flex items-center justify-between py-3 text-sm"
-                >
-                  <span>{p.title}</span>
-                  <a
-                    href={`/p?slug=${p.slug}`}
-                    className="font-mono text-xs text-muted hover:text-accent"
+        <div className="grid gap-4 sm:grid-cols-2">
+          {pages.map((p) => {
+            const { total, up } = stats(p.id);
+            const allUp = total > 0 && up === total;
+            return (
+              <Link
+                key={p.id}
+                href={`/dashboard/${p.slug}`}
+                className="group rounded-2xl border border-line bg-surface p-5 transition hover:border-muted"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="truncate font-medium">{p.title}</h2>
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1.5 font-mono text-xs ${
+                      total === 0
+                        ? "text-muted"
+                        : allUp
+                          ? "text-accent"
+                          : "text-rose-400"
+                    }`}
                   >
-                    /p?slug={p.slug}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </section>
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        total === 0
+                          ? "bg-muted"
+                          : allUp
+                            ? "bg-accent shadow-[0_0_8px] shadow-accent/70"
+                            : "bg-rose-400 shadow-[0_0_8px] shadow-rose-400/70"
+                      }`}
+                    />
+                    {total === 0 ? "EMPTY" : allUp ? "OK" : "ISSUE"}
+                  </span>
+                </div>
+                <p className="mt-1 truncate font-mono text-xs text-muted">
+                  /p?slug={p.slug}
+                </p>
+                <p className="mt-4 text-sm text-muted">
+                  {total} service{total === 1 ? "" : "s"}
+                  {total > 0 ? ` · ${up} up` : ""}
+                </p>
+                <p className="mt-3 text-xs text-muted transition group-hover:text-accent">
+                  Manage →
+                </p>
+              </Link>
+            );
+          })}
+        </div>
+
+        {pages.length === 0 && (
+          <div className="rounded-2xl border border-dashed border-line p-10 text-center">
+            <p className="text-sm font-medium">No pages yet</p>
+            <p className="mt-1 text-sm text-muted">
+              Create one above. It becomes a public status link you can share.
+            </p>
+          </div>
         )}
       </main>
     </div>
